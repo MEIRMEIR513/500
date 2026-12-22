@@ -118,6 +118,34 @@ async def health(_: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "width": WIDTH, "height": HEIGHT, "port": PORT})
 
 
+async def frame_http(_: web.Request) -> web.Response:
+    """Return one JPEG frame over ordinary HTTP for proxies without WebSocket support."""
+    try:
+        data = await asyncio.to_thread(capture_frame)
+        return web.Response(body=data, content_type="image/jpeg",
+                            headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise web.HTTPInternalServerError(text=f"Screen capture failed: {exc}")
+
+
+async def input_http(request: web.Request) -> web.Response:
+    """Accept one desktop input event over ordinary HTTP."""
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Expected a JSON object.")
+        dpy = display.Display(os.environ.get("DISPLAY"))
+        try:
+            handle_input(dpy, payload)
+        finally:
+            dpy.close()
+        return web.json_response({"status": "ok"})
+    except web.HTTPException:
+        raise
+    except Exception as exc:
+        raise web.HTTPBadRequest(text=f"Input failed: {exc}")
+
+
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     if AUTH_ENABLED:
         supplied = request.query.get("token", "")
@@ -176,6 +204,8 @@ def main() -> None:
     app = web.Application(client_max_size=64 * 1024)
     app.router.add_get("/", index)
     app.router.add_get("/health", health)
+    app.router.add_get("/frame", frame_http)
+    app.router.add_post("/input", input_http)
     app.router.add_get("/ws", websocket_handler)
     print(f"Desktop server listening on 0.0.0.0:{PORT} (Cloud Shell Web Preview)", flush=True)
     # Web Preview connects through the Cloud Shell container interface.
