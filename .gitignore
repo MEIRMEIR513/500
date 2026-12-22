@@ -1,0 +1,7 @@
+*.log
+.env
+.desktop/
+profile/
+access-code
+pids
+__pycache__/
