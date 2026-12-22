@@ -42,8 +42,44 @@ def capture_frame() -> bytes:
     if image.size != (WIDTH, HEIGHT):
         image = image.resize((WIDTH, HEIGHT))
     output = io.BytesIO()
-    image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    # optimize=False avoids an expensive extra JPEG optimization pass on every frame.
+    image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=False)
     return output.getvalue()
+
+
+LATEST_FRAME: bytes | None = None
+FRAME_SEQ = 0
+FRAME_CONDITION = asyncio.Condition()
+CAPTURE_TASK: asyncio.Task | None = None
+
+
+async def capture_loop(app: web.Application) -> None:
+    global LATEST_FRAME, FRAME_SEQ
+    while True:
+        started = asyncio.get_running_loop().time()
+        try:
+            frame = await asyncio.to_thread(capture_frame)
+            async with FRAME_CONDITION:
+                LATEST_FRAME = frame
+                FRAME_SEQ += 1
+                FRAME_CONDITION.notify_all()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"Screen capture failed: {exc}", flush=True)
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(max(0.01, FRAME_INTERVAL - elapsed))
+
+
+async def start_capture(app: web.Application) -> None:
+    global CAPTURE_TASK
+    CAPTURE_TASK = asyncio.create_task(capture_loop(app))
+
+
+async def stop_capture(app: web.Application) -> None:
+    if CAPTURE_TASK:
+        CAPTURE_TASK.cancel()
+        await asyncio.gather(CAPTURE_TASK, return_exceptions=True)
 
 
 def keycode_for(dpy: display.Display, name: str) -> int:
@@ -118,12 +154,29 @@ async def health(_: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "width": WIDTH, "height": HEIGHT, "port": PORT})
 
 
-async def frame_http(_: web.Request) -> web.Response:
-    """Return one JPEG frame over ordinary HTTP for proxies without WebSocket support."""
+async def frame_http(request: web.Request) -> web.Response:
+    """Wait for a newer cached frame; never capture synchronously per HTTP request."""
     try:
-        data = await asyncio.to_thread(capture_frame)
-        return web.Response(body=data, content_type="image/jpeg",
-                            headers={"Cache-Control": "no-store"})
+        since = max(0, int(request.query.get("n", "0")))
+        async with FRAME_CONDITION:
+            if LATEST_FRAME is None or FRAME_SEQ <= since:
+                try:
+                    await asyncio.wait_for(
+                        FRAME_CONDITION.wait_for(
+                            lambda: LATEST_FRAME is not None and FRAME_SEQ > since
+                        ),
+                        timeout=15,
+                    )
+                except asyncio.TimeoutError:
+                    return web.Response(status=204, headers={"Cache-Control": "no-store"})
+            data, seq = LATEST_FRAME, FRAME_SEQ
+        return web.Response(
+            body=data,
+            content_type="image/jpeg",
+            headers={"Cache-Control": "no-store", "X-Frame-Seq": str(seq)},
+        )
+    except ValueError:
+        raise web.HTTPBadRequest(text="Invalid frame sequence number.")
     except Exception as exc:
         raise web.HTTPInternalServerError(text=f"Screen capture failed: {exc}")
 
@@ -173,19 +226,23 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
         return ws
 
     async def send_frames() -> None:
+        last_seq = 0
         while not ws.closed:
             try:
-                frame = await asyncio.to_thread(capture_frame)
+                async with FRAME_CONDITION:
+                    await FRAME_CONDITION.wait_for(
+                        lambda: LATEST_FRAME is not None and FRAME_SEQ > last_seq
+                    )
+                    frame, last_seq = LATEST_FRAME, FRAME_SEQ
                 await ws.send_bytes(frame)
             except (ConnectionError, asyncio.CancelledError):
                 break
             except Exception as exc:
                 try:
-                    await ws.send_str(json.dumps({"type": "error", "message": f"Screen capture failed: {exc}"}))
+                    await ws.send_str(json.dumps({"type": "error", "message": f"Screen stream failed: {exc}"}))
                 except Exception:
                     pass
                 break
-            await asyncio.sleep(FRAME_INTERVAL)
 
     sender = asyncio.create_task(send_frames())
     try:
@@ -213,6 +270,8 @@ def main() -> None:
     app.router.add_get("/frame", frame_http)
     app.router.add_post("/input", input_http)
     app.router.add_get("/ws", websocket_handler)
+    app.on_startup.append(start_capture)
+    app.on_cleanup.append(stop_capture)
     print(f"Desktop server listening on 0.0.0.0:{PORT} (Cloud Shell Web Preview)", flush=True)
     # Web Preview connects through the Cloud Shell container interface.
     # The port is not opened publicly; Azure Web Preview is the access gateway.
