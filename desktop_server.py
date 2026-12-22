@@ -178,7 +178,10 @@ def main() -> None:
     app.router.add_get("/health", health)
     app.router.add_get("/ws", websocket_handler)
     print(f"Desktop server listening on 127.0.0.1:{PORT}", flush=True)
-    web.run_app(app, host="127.0.0.1", port=PORT, print=None, access_log=None)
+    # Web Preview connects through the Cloud Shell container interface.
+    # The port is not opened publicly; Azure Web Preview is the access gateway.
+    bind_host = os.environ.get("DESKTOP_BIND", "0.0.0.0")
+    web.run_app(app, host=bind_host, port=PORT, print=None, access_log=None)
 
 
 if __name__ == "__main__":
