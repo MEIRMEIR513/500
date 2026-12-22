@@ -55,7 +55,7 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
      try{const bitmap=await createImageBitmap(new Blob([ev.data],{type:'image/jpeg'}));ctx.drawImage(bitmap,0,0,W,H);bitmap.close()}catch(e){status.textContent='Frame decode error'}
    };
    ws.onerror=()=>{status.textContent='Connection error';error.textContent='החיבור נכשל. בדוק שהשרת עדיין פועל ונסה שוב.'};
-   ws.onclose=()=>{connected=false;status.textContent='Disconnected';login.style.display='flex'};
+   ws.onclose=()=>{connected=false;status.textContent='Disconnected'};
  }
  document.getElementById('connect').onclick=connect;tokenInput.addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
  document.getElementById('reconnect').onclick=()=>{login.style.display='flex';connect()};
