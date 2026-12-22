@@ -6,7 +6,6 @@ MAMBA_ROOT_PREFIX="$HOME/mamba"
 ENV_PREFIX="$MAMBA_ROOT_PREFIX/envs/cloud-desktop"
 STATE_DIR="$HOME/.cloud-desktop"
 PID_FILE="$STATE_DIR/pids"
-TOKEN_FILE="$STATE_DIR/access-code"
 LOG_DIR="$STATE_DIR/logs"
 PORT="${DESKTOP_PORT:-6080}"
 WIDTH="${DESKTOP_WIDTH:-1280}"
@@ -46,7 +45,6 @@ cleanup() {
   [[ -n "$SERVER_PID" ]] && wait "$SERVER_PID" 2>/dev/null
   [[ -n "$CHROME_PID" ]] && wait "$CHROME_PID" 2>/dev/null
   [[ -n "$XVFB_PID" ]] && wait "$XVFB_PID" 2>/dev/null
-  rm -f "$PID_FILE" "$TOKEN_FILE"
   [[ -n "$DISPLAY_FILE" ]] && rm -f "$DISPLAY_FILE" || true
   echo "Cloud Desktop stopped."
 }
@@ -76,9 +74,6 @@ echo "Using DISPLAY=$DISPLAY"
 CHROME_BIN="$(find "$HOME/browser/chrome" -type f -path '*/chrome-linux64/chrome' -perm -u+x 2>/dev/null | sort -V | tail -n 1)"
 [[ -n "$CHROME_BIN" ]] || { echo "Chrome is missing. Run ./setup.sh." >&2; exit 1; }
 
-TOKEN="$("$ENV_PREFIX/bin/python" -c 'import secrets; print(secrets.token_urlsafe(24))')"
-printf '%s\n' "$TOKEN" > "$TOKEN_FILE"
-chmod 600 "$TOKEN_FILE"
 
 CHROME_ARGS=(
   "--user-data-dir=$STATE_DIR/profile"
@@ -95,8 +90,8 @@ echo "== Starting Chrome =="
 "$CHROME_BIN" "${CHROME_ARGS[@]}" "$START_URL" >"$LOG_DIR/chrome.log" 2>&1 &
 CHROME_PID=$!
 
-export DESKTOP_TOKEN="$TOKEN"
 export DESKTOP_PORT="$PORT"
+export DESKTOP_AUTH=0
 export DESKTOP_WIDTH="$WIDTH"
 export DESKTOP_HEIGHT="$HEIGHT"
 
@@ -124,10 +119,10 @@ echo "=============================================================="
 echo " Azure Cloud Desktop is ready"
 echo " Local port: $PORT"
 echo " Resolution: ${WIDTH}x${HEIGHT}"
-echo " Access code: $TOKEN"
+echo " Authentication: temporarily disabled for testing"
 echo "=============================================================="
 echo "In Azure Cloud Shell choose Web Preview -> Open port -> $PORT."
-echo "Enter the access code above in the Desktop page."
+echo "The Desktop page should connect automatically; no password is required for this test."
 echo "Keep this terminal session active; Ctrl+C stops the desktop."
 echo
 
