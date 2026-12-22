@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Azure Cloud Desktop</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090d14;color:#eef2f8;font-family:system-ui,sans-serif}
+#screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#090d14;touch-action:none}
+#desktop{display:block;width:100vw;height:100vh;object-fit:contain;background:#000;outline:none;touch-action:none}
+#toolbar{position:fixed;top:10px;left:10px;z-index:5;display:flex;gap:8px;direction:ltr;opacity:.20;transition:opacity .2s}
+#toolbar:hover,#toolbar:focus-within{opacity:1}
+button{border:1px solid #526077;background:#1a2638;color:#fff;border-radius:8px;padding:8px 12px;font-size:13px;cursor:pointer}
+#status{position:fixed;bottom:10px;right:12px;z-index:5;padding:5px 9px;border-radius:6px;background:#111a;color:#d7e0ef;font:12px system-ui;pointer-events:none}
+#login{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0b1220;padding:20px}
+#panel{width:min(420px,100%);border:1px solid #34435a;border-radius:14px;background:#172235;padding:24px;box-shadow:0 18px 60px #0008}
+h1{font-size:21px;margin:0 0 10px}p{line-height:1.6;color:#bdc9da;font-size:14px}
+input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:#fff;border-radius:8px;font-size:16px;direction:ltr;margin:8px 0 12px}
+#connect{width:100%;padding:11px;background:#2563eb;border:0;font-weight:600}#error{color:#fecaca;min-height:22px;font-size:13px}
+@media(max-width:700px){#toolbar{opacity:.9}#desktop{width:100vw;height:100dvh}}
+</style>
+</head>
+<body>
+<div id="screen"><canvas id="desktop" width="1280" height="800" tabindex="0"></canvas></div>
+<div id="toolbar"><button id="fullscreen" type="button">Fullscreen</button><button id="reconnect" type="button">Reconnect</button></div>
+<div id="status">Disconnected</div>
+<div id="login"><div id="panel">
+<h1>שולחן עבודה מרוחק</h1>
+<p>הזן את קוד הגישה שהוצג בטרמינל של Azure Cloud Shell. החיבור עובר דרך Web Preview של Azure בלבד.</p>
+<input id="token" type="password" autocomplete="off" placeholder="Desktop access code" spellcheck="false">
+<button id="connect" type="button">התחבר</button>
+<div id="error"></div>
+</div></div>
+<script>
+(()=>{
+ const W=1280,H=800,canvas=document.getElementById('desktop'),ctx=canvas.getContext('2d',{alpha:false});
+ const tokenInput=document.getElementById('token'),login=document.getElementById('login'),status=document.getElementById('status'),error=document.getElementById('error');
+ let ws=null,connected=false,lastMove=0;
+ function setCanvasSize(){
+   const scale=Math.min(innerWidth/W,innerHeight/H);
+   canvas.style.width=(W*scale)+'px';canvas.style.height=(H*scale)+'px';
+ }
+ addEventListener('resize',setCanvasSize);setCanvasSize();
+ function point(e){const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(W-1,Math.round((e.clientX-r.left)*W/r.width))),y:Math.max(0,Math.min(H-1,Math.round((e.clientY-r.top)*H/r.height)))}}
+ function send(v){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(v))}
+ function connect(){
+   const token=tokenInput.value.trim();if(!token){error.textContent='יש להזין קוד גישה.';return;}
+   error.textContent='';status.textContent='Connecting…';
+   const url=new URL('ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';url.search=new URLSearchParams({token}).toString();
+   try{ws?.close()}catch{}
+   ws=new WebSocket(url.href);ws.binaryType='arraybuffer';
+   ws.onopen=()=>{connected=true;login.style.display='none';status.textContent='Connected · 1280×800';canvas.focus()};
+   ws.onmessage=async ev=>{
+     if(typeof ev.data==='string'){try{const m=JSON.parse(ev.data);status.textContent=m.message||m.type||'Connected'}catch{}return;}
+     try{const bitmap=await createImageBitmap(new Blob([ev.data],{type:'image/jpeg'}));ctx.drawImage(bitmap,0,0,W,H);bitmap.close()}catch(e){status.textContent='Frame decode error'}
+   };
+   ws.onerror=()=>{status.textContent='Connection error';error.textContent='החיבור נכשל. בדוק שהשרת עדיין פועל ונסה שוב.'};
+   ws.onclose=()=>{connected=false;status.textContent='Disconnected';login.style.display='flex'};
+ }
+ document.getElementById('connect').onclick=connect;tokenInput.addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
+ document.getElementById('reconnect').onclick=()=>{login.style.display='flex';connect()};
+ document.getElementById('fullscreen').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()};
+ canvas.addEventListener('pointerdown',e=>{canvas.focus();try{canvas.setPointerCapture(e.pointerId)}catch{}send({type:'down',...point(e),button:e.button});e.preventDefault()});
+ canvas.addEventListener('pointerup',e=>{send({type:'up',...point(e),button:e.button});try{canvas.releasePointerCapture(e.pointerId)}catch{}e.preventDefault()});
+ canvas.addEventListener('pointercancel',e=>send({type:'up',...point(e),button:e.button}));
+ canvas.addEventListener('pointermove',e=>{const n=performance.now();if(n-lastMove<20&&e.buttons===0)return;lastMove=n;send({type:'move',...point(e)})});
+ canvas.addEventListener('wheel',e=>{send({type:'wheel',...point(e),deltaY:e.deltaY});e.preventDefault()},{passive:false});
+ const modifierKeys=new Set(['Shift','Control','Alt','Meta']);
+ document.addEventListener('keydown',e=>{
+   if(!connected||e.repeat)return;
+   if(e.key==='F11'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();document.getElementById('fullscreen').click();return}
+   if(e.key.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey){send({type:'text',text:e.key});e.preventDefault();return}
+   if(!modifierKeys.has(e.key))e.preventDefault();send({type:'key',key:e.key,down:true,textInput:false});
+ });
+ document.addEventListener('keyup',e=>{if(!connected)return;if(!modifierKeys.has(e.key))e.preventDefault();send({type:'key',key:e.key,down:false,textInput:false})});
+ window.addEventListener('blur',()=>{for(const k of ['Shift','Control','Alt','Meta'])send({type:'key',key:k,down:false})});
+})();
+</script>
+</body></html>
