@@ -132,11 +132,17 @@ async def input_http(request: web.Request) -> web.Response:
     """Accept one desktop input event over ordinary HTTP."""
     try:
         payload = await request.json()
-        if not isinstance(payload, dict):
-            raise web.HTTPBadRequest(text="Expected a JSON object.")
+        if isinstance(payload, dict):
+            events = [payload]
+        elif isinstance(payload, list) and len(payload) <= 80 and all(isinstance(item, dict) for item in payload):
+            events = payload
+        else:
+            raise web.HTTPBadRequest(text="Expected an input object or a batch of up to 80 input objects.")
         dpy = display.Display(os.environ.get("DISPLAY"))
         try:
-            handle_input(dpy, payload)
+            for event in events:
+                handle_input(dpy, event)
+            dpy.flush()
         finally:
             dpy.close()
         return web.json_response({"status": "ok"})
