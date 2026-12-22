@@ -8,7 +8,7 @@
 
 - Chrome רץ בתוך Azure Cloud Shell על Xvfb (מסך וירטואלי בגודל 1280×800).
 - `desktop_server.py` מצלם את המסך ושולח אותו לממשק HTML באמצעות WebSocket; לחיצות ומקשים נשלחים חזרה למסך הווירטואלי.
-- השרת מאזין רק ל-`127.0.0.1:6080`.
+- השרת מאזין בפורט `6080` בממשקי הרשת של סביבת Cloud Shell כדי ש-Web Preview יוכל להגיע אליו. הוא אינו נפתח כפורט ציבורי ב-Azure ואינו מקבל כתובת IP ציבורית; הגישה היא דרך Web Preview המאומת של Cloud Shell ודורשת קוד גישה אקראי.
 - פותחים את הפורט דרך **Azure Cloud Shell → Web Preview → Open port 6080**. זהו מנגנון Web Preview המובנה של Azure Cloud Shell, ולא Dev Tunnel חיצוני.
 - תעבורת האתרים ש-Chrome פותח יוצאת מתוך רשת Azure Cloud Shell, ולא מתוך מכונת Azure נפרדת.
 - פרופיל Chrome נשמר תחת `$HOME/.cloud-desktop/profile`.
