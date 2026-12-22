@@ -110,7 +110,7 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  canvas.addEventListener('pointerdown',e=>{canvas.focus();try{canvas.setPointerCapture(e.pointerId)}catch{}send({type:'down',...point(e),button:e.button});e.preventDefault()});
  canvas.addEventListener('pointerup',e=>{send({type:'up',...point(e),button:e.button});try{canvas.releasePointerCapture(e.pointerId)}catch{}e.preventDefault()});
  canvas.addEventListener('pointercancel',e=>send({type:'up',...point(e),button:e.button}));
- canvas.addEventListener('pointermove',e=>{const n=performance.now();if(n-lastMove<20&&e.buttons===0)return;lastMove=n;send({type:'move',...point(e)})});
+ canvas.addEventListener('pointermove',e=>{const n=performance.now();if(n-lastMove<20)return;lastMove=n;send({type:'move',...point(e)})});
  canvas.addEventListener('wheel',e=>{send({type:'wheel',...point(e),deltaY:e.deltaY});e.preventDefault()},{passive:false});
  const modifierKeys=new Set(['Shift','Control','Alt','Meta']);
  document.addEventListener('keydown',e=>{
