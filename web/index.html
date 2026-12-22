@@ -65,17 +65,21 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  }
  async function pollFrames(){
    if(polling)return;polling=true;
+   let lastSeq=0;
    while(connected){
      try{
-       const response=await fetch(new URL('frame?t='+Date.now(),location.href),{cache:'no-store'});
+       const response=await fetch(new URL('frame?n='+lastSeq,location.href),{cache:'no-store'});
+       if(response.status===204)continue;
        if(!response.ok)throw new Error('HTTP '+response.status);
+       const seq=Number(response.headers.get('X-Frame-Seq')||lastSeq+1);
        const blob=await response.blob();
        const bitmap=await createImageBitmap(blob);
-       ctx.drawImage(bitmap,0,0,W,H);bitmap.close();
-       status.textContent='Connected · 1280×800';
+       if(seq>lastSeq){ctx.drawImage(bitmap,0,0,W,H);lastSeq=seq;}
+       bitmap.close();
+       status.textContent='Connected · 1280×800 · '+seq;
      }catch(e){
        status.textContent='Connection error: '+(e.message||'HTTP');
-       await new Promise(r=>setTimeout(r,1000));
+       await new Promise(r=>setTimeout(r,500));
      }
    }
    polling=false;
