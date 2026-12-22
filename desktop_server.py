@@ -21,7 +21,7 @@ PORT = int(os.environ.get("DESKTOP_PORT", "6080"))
 AUTH_ENABLED = os.environ.get("DESKTOP_AUTH", "0").lower() in ("1", "true", "yes")
 TOKEN = os.environ.get("DESKTOP_TOKEN", "")
 HTML_PATH = Path(__file__).resolve().parent / "web" / "index.html"
-FRAME_INTERVAL = max(0.08, float(os.environ.get("FRAME_INTERVAL", "0.16")))
+FRAME_INTERVAL = max(0.08, float(os.environ.get("FRAME_INTERVAL", "0.10")) )
 JPEG_QUALITY = max(35, min(85, int(os.environ.get("JPEG_QUALITY", "65"))))
 
 KEY_ALIASES = {
