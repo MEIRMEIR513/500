@@ -42,26 +42,42 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  }
  addEventListener('resize',setCanvasSize);setCanvasSize();
  function point(e){const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(W-1,Math.round((e.clientX-r.left)*W/r.width))),y:Math.max(0,Math.min(H-1,Math.round((e.clientY-r.top)*H/r.height)))}}
- let inputQueue=[],inputTimer=null,inputSending=false;
+ let inputQueue=[],inputTimer=null,inputSending=false,inputRetry=40;
  async function flushInput(){
    if(inputSending||!inputQueue.length||!connected)return;
    inputSending=true;
-   const batch=inputQueue.splice(0,80);
+   const batch=inputQueue.splice(0,160);
    try{
-     const response=await fetch(new URL('input',location.href),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch),cache:'no-store'});
+     const controller=new AbortController();
+     const timeout=setTimeout(()=>controller.abort(),5000);
+     let response;
+     try{
+       response=await fetch(new URL('input',location.href),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch),cache:'no-store',signal:controller.signal});
+     }finally{clearTimeout(timeout)}
      if(!response.ok)throw new Error('HTTP '+response.status);
-   }catch(e){status.textContent='Input connection error';inputQueue.unshift(...batch)}
-   finally{
+     inputRetry=40;
+     status.textContent='Connected · input OK';
+   }catch(e){
+     status.textContent='Input delayed — retrying';
+     inputQueue=batch.concat(inputQueue);
+     inputRetry=Math.min(1000,inputRetry*2);
+   }finally{
      inputSending=false;
-     if(inputQueue.length)setTimeout(flushInput,0);
+     if(inputQueue.length)setTimeout(flushInput,inputRetry);
    }
  }
  function send(v){
    if(!connected)return;
-   // Coalesce pointer movement, but preserve the order of keyboard and button events.
-   if(v.type==='move'&&inputQueue.length&&inputQueue[inputQueue.length-1].type==='move')inputQueue[inputQueue.length-1]=v;
-   else inputQueue.push(v);
-   if(!inputTimer){inputTimer=setTimeout(()=>{inputTimer=null;flushInput()},12)}
+   // Keep the newest pointer position; never let a flood of move events delay clicks or keys.
+   if(v.type==='move'){
+     const last=inputQueue[inputQueue.length-1];
+     if(last&&last.type==='move')inputQueue[inputQueue.length-1]=v;
+     else inputQueue.push(v);
+   }else inputQueue.push(v);
+   if(inputQueue.length>500){
+     inputQueue=inputQueue.filter((item,i,arr)=>item.type!=='move'||i===arr.length-1);
+   }
+   if(!inputTimer){inputTimer=setTimeout(()=>{inputTimer=null;flushInput()},5)}
  }
  async function pollFrames(){
    if(polling)return;polling=true;
