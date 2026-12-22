@@ -38,6 +38,7 @@ CHROME_PID=""
 SERVER_PID=""
 DISPLAY_FILE=""
 cleanup() {
+  trap - EXIT INT TERM
   set +e
   [[ -n "$SERVER_PID" ]] && kill -TERM "$SERVER_PID" 2>/dev/null
   [[ -n "$CHROME_PID" ]] && kill -TERM "$CHROME_PID" 2>/dev/null
