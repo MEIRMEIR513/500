@@ -114,9 +114,14 @@ def emit_unicode(dpy: display.Display, text: str) -> None:
     unicode_keycode = min(255, dpy.display.info.max_keycode)
     for char in text:
         keysym = 0x01000000 | ord(char)
+        # The mapping change and the synthetic key events must be separated by
+        # a round-trip. Otherwise the X server/client can process repeated taps
+        # using the previous mapping, making every character become the first.
         dpy.change_keyboard_mapping(unicode_keycode, [[keysym]])
+        dpy.sync()
         xtest.fake_input(dpy, X.KeyPress, detail=unicode_keycode)
         xtest.fake_input(dpy, X.KeyRelease, detail=unicode_keycode)
+        dpy.sync()
 
 
 def handle_input(dpy: display.Display, data: dict[str, Any]) -> None:
