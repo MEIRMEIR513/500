@@ -54,6 +54,9 @@ FRAME_CONDITION = asyncio.Condition()
 CAPTURE_TASK: asyncio.Task | None = None
 INPUT_DISPLAY: display.Display | None = None
 INPUT_LOCK = threading.Lock()
+# Keep a stable X11 keycode per Unicode character.
+UNICODE_KEYCODES: dict[int, int] = {}
+UNICODE_KEYCODE_POOL: list[int] = []
 
 
 async def capture_loop(app: web.Application) -> None:
@@ -81,6 +84,13 @@ async def start_capture(app: web.Application) -> None:
         INPUT_DISPLAY.close()
         INPUT_DISPLAY = None
         raise RuntimeError("XTEST extension is unavailable")
+    global UNICODE_KEYCODES, UNICODE_KEYCODE_POOL
+    UNICODE_KEYCODES = {}
+    info = INPUT_DISPLAY.display.info
+    first, last = int(info.min_keycode), int(info.max_keycode)
+    mapping = INPUT_DISPLAY.get_keyboard_mapping(first, last - first + 1)
+    UNICODE_KEYCODE_POOL = [code for code, symbols in zip(range(first, last + 1), mapping) if code >= 8 and all(int(symbol) == 0 for symbol in symbols)]
+    UNICODE_KEYCODE_POOL.reverse()
     CAPTURE_TASK = asyncio.create_task(capture_loop(app))
 
 
@@ -110,19 +120,22 @@ def emit_key(dpy: display.Display, name: str, down: bool) -> None:
 
 
 def emit_unicode(dpy: display.Display, text: str) -> None:
-    """Send Unicode through X11 Unicode keysyms, useful for Hebrew input."""
-    unicode_keycode = min(255, dpy.display.info.max_keycode)
+    """Inject Unicode using a stable X11 keycode for each character."""
+    global UNICODE_KEYCODE_POOL
     for char in text:
-        keysym = 0x01000000 | ord(char)
-        # The mapping change and the synthetic key events must be separated by
-        # a round-trip. Otherwise the X server/client can process repeated taps
-        # using the previous mapping, making every character become the first.
-        dpy.change_keyboard_mapping(unicode_keycode, [[keysym]])
-        dpy.sync()
-        xtest.fake_input(dpy, X.KeyPress, detail=unicode_keycode)
-        xtest.fake_input(dpy, X.KeyRelease, detail=unicode_keycode)
-        dpy.sync()
-
+        codepoint = ord(char)
+        keycode = UNICODE_KEYCODES.get(codepoint)
+        if keycode is None:
+            if UNICODE_KEYCODE_POOL:
+                keycode = UNICODE_KEYCODE_POOL.pop()
+            else:
+                keycode = min(255, dpy.display.info.max_keycode)
+            dpy.change_keyboard_mapping(keycode, [[0x01000000 | codepoint]])
+            dpy.sync()
+            UNICODE_KEYCODES[codepoint] = keycode
+        xtest.fake_input(dpy, X.KeyPress, detail=keycode)
+        xtest.fake_input(dpy, X.KeyRelease, detail=keycode)
+    dpy.flush()
 
 def handle_input(dpy: display.Display, data: dict[str, Any]) -> None:
     event_type = data.get("type")
