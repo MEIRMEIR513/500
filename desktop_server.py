@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Small browser-based desktop streamer for Azure Cloud Shell (loopback only)."""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import secrets
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+from PIL import ImageGrab
+from Xlib import X, XK, display
+from Xlib.ext import xtest
+
+WIDTH = int(os.environ.get("DESKTOP_WIDTH", "1280"))
+HEIGHT = int(os.environ.get("DESKTOP_HEIGHT", "800"))
+PORT = int(os.environ.get("DESKTOP_PORT", "6080"))
+TOKEN = os.environ.get("DESKTOP_TOKEN", "")
+HTML_PATH = Path(__file__).resolve().parent / "web" / "index.html"
+FRAME_INTERVAL = max(0.08, float(os.environ.get("FRAME_INTERVAL", "0.16")))
+JPEG_QUALITY = max(35, min(85, int(os.environ.get("JPEG_QUALITY", "65"))))
+
+KEY_ALIASES = {
+    "Enter": "Return", "Escape": "Escape", "Backspace": "BackSpace",
+    "Delete": "Delete", "Tab": "Tab", " ": "space",
+    "ArrowLeft": "Left", "ArrowRight": "Right", "ArrowUp": "Up", "ArrowDown": "Down",
+    "Home": "Home", "End": "End", "PageUp": "Page_Up", "PageDown": "Page_Down",
+    "Insert": "Insert", "CapsLock": "Caps_Lock", "Shift": "Shift_L",
+    "Control": "Control_L", "Alt": "Alt_L", "Meta": "Super_L",
+    "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4", "F5": "F5",
+    "F6": "F6", "F7": "F7", "F8": "F8", "F9": "F9", "F10": "F10",
+    "F11": "F11", "F12": "F12",
+}
+
+
+def capture_frame() -> bytes:
+    image = ImageGrab.grab(bbox=(0, 0, WIDTH, HEIGHT))
+    if image.size != (WIDTH, HEIGHT):
+        image = image.resize((WIDTH, HEIGHT))
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    return output.getvalue()
+
+
+def keycode_for(dpy: display.Display, name: str) -> int:
+    alias = KEY_ALIASES.get(name, name)
+    keysym = XK.string_to_keysym(alias)
+    if not keysym and len(alias) == 1:
+        keysym = XK.string_to_keysym(alias.lower())
+    return dpy.keysym_to_keycode(keysym) if keysym else 0
+
+
+def emit_key(dpy: display.Display, name: str, down: bool) -> None:
+    code = keycode_for(dpy, name)
+    if code:
+        xtest.fake_input(dpy, X.KeyPress if down else X.KeyRelease, detail=code)
+        dpy.flush()
+
+
+def emit_unicode(dpy: display.Display, text: str) -> None:
+    """Send Unicode through X11 Unicode keysyms, useful for Hebrew input."""
+    unicode_keycode = min(255, dpy.display.info.max_keycode)
+    for char in text:
+        keysym = 0x01000000 | ord(char)
+        dpy.change_keyboard_mapping(unicode_keycode, [[keysym]])
+        xtest.fake_input(dpy, X.KeyPress, detail=unicode_keycode)
+        xtest.fake_input(dpy, X.KeyRelease, detail=unicode_keycode)
+        dpy.flush()
+
+
+def handle_input(dpy: display.Display, data: dict[str, Any]) -> None:
+    event_type = data.get("type")
+    if event_type in ("move", "down", "up", "wheel"):
+        x = max(0, min(WIDTH - 1, int(float(data.get("x", 0)))))
+        y = max(0, min(HEIGHT - 1, int(float(data.get("y", 0)))))
+        xtest.fake_input(dpy, X.MotionNotify, x=x, y=y)
+        if event_type in ("down", "up"):
+            button = int(data.get("button", 0))
+            button = button + 1 if button in (0, 1, 2) else 1
+            xtest.fake_input(dpy, X.ButtonPress if event_type == "down" else X.ButtonRelease, detail=button)
+        elif event_type == "wheel":
+            delta = float(data.get("deltaY", 0))
+            button = 4 if delta < 0 else 5
+            count = max(1, min(8, int(abs(delta) / 80) + 1))
+            for _ in range(count):
+                xtest.fake_input(dpy, X.ButtonPress, detail=button)
+                xtest.fake_input(dpy, X.ButtonRelease, detail=button)
+        dpy.flush()
+        return
+
+    if event_type == "text":
+        text = str(data.get("text", ""))[:256]
+        if text:
+            emit_unicode(dpy, text)
+        return
+
+    if event_type == "key":
+        key = str(data.get("key", ""))
+        down = bool(data.get("down", False))
+        text_input = bool(data.get("textInput", False))
+        if text_input and down:
+            emit_unicode(dpy, key)
+        else:
+            emit_key(dpy, key, down)
+
+
+async def index(_: web.Request) -> web.Response:
+    if not HTML_PATH.is_file():
+        raise web.HTTPInternalServerError(text="Desktop interface file is missing.")
+    return web.FileResponse(HTML_PATH, headers={"Cache-Control": "no-store"})
+
+
+async def health(_: web.Request) -> web.Response:
+    return web.json_response({"status": "ok", "width": WIDTH, "height": HEIGHT, "port": PORT})
+
+
+async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
+    supplied = request.query.get("token", "")
+    if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
+        raise web.HTTPForbidden(text="Invalid desktop access code.")
+
+    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=64 * 1024)
+    await ws.prepare(request)
+
+    try:
+        dpy = display.Display(os.environ.get("DISPLAY"))
+        if not dpy.has_extension("XTEST"):
+            await ws.send_str(json.dumps({"type": "error", "message": "XTEST extension is unavailable."}))
+            await ws.close()
+            return ws
+    except Exception as exc:
+        await ws.send_str(json.dumps({"type": "error", "message": f"Cannot connect to X display: {exc}"}))
+        await ws.close()
+        return ws
+
+    async def send_frames() -> None:
+        while not ws.closed:
+            try:
+                frame = await asyncio.to_thread(capture_frame)
+                await ws.send_bytes(frame)
+            except (ConnectionError, asyncio.CancelledError):
+                break
+            except Exception as exc:
+                try:
+                    await ws.send_str(json.dumps({"type": "error", "message": f"Screen capture failed: {exc}"}))
+                except Exception:
+                    pass
+                break
+            await asyncio.sleep(FRAME_INTERVAL)
+
+    sender = asyncio.create_task(send_frames())
+    try:
+        async for message in ws:
+            if message.type == web.WSMsgType.TEXT:
+                try:
+                    payload = json.loads(message.data)
+                    if isinstance(payload, dict):
+                        handle_input(dpy, payload)
+                except (ValueError, TypeError, OSError):
+                    continue
+            elif message.type in (web.WSMsgType.ERROR, web.WSMsgType.CLOSE):
+                break
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+        dpy.close()
+    return ws
+
+
+def main() -> None:
+    if not TOKEN:
+        raise SystemExit("DESKTOP_TOKEN is required. Start the service via ./start.sh")
+    app = web.Application(client_max_size=64 * 1024)
+    app.router.add_get("/", index)
+    app.router.add_get("/health", health)
+    app.router.add_get("/ws", websocket_handler)
+    print(f"Desktop server listening on 127.0.0.1:{PORT}", flush=True)
+    web.run_app(app, host="127.0.0.1", port=PORT, print=None, access_log=None)
+
+
+if __name__ == "__main__":
+    main()
