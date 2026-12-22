@@ -42,10 +42,26 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  }
  addEventListener('resize',setCanvasSize);setCanvasSize();
  function point(e){const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(W-1,Math.round((e.clientX-r.left)*W/r.width))),y:Math.max(0,Math.min(H-1,Math.round((e.clientY-r.top)*H/r.height)))}}
- async function send(v){
+ let inputQueue=[],inputTimer=null,inputSending=false;
+ async function flushInput(){
+   if(inputSending||!inputQueue.length||!connected)return;
+   inputSending=true;
+   const batch=inputQueue.splice(0,80);
+   try{
+     const response=await fetch(new URL('input',location.href),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch),cache:'no-store'});
+     if(!response.ok)throw new Error('HTTP '+response.status);
+   }catch(e){status.textContent='Input connection error';inputQueue.unshift(...batch)}
+   finally{
+     inputSending=false;
+     if(inputQueue.length)setTimeout(flushInput,0);
+   }
+ }
+ function send(v){
    if(!connected)return;
-   try{await fetch(new URL('input',location.href),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v),cache:'no-store'})}
-   catch(e){status.textContent='Input connection error'}
+   // Coalesce pointer movement, but preserve the order of keyboard and button events.
+   if(v.type==='move'&&inputQueue.length&&inputQueue[inputQueue.length-1].type==='move')inputQueue[inputQueue.length-1]=v;
+   else inputQueue.push(v);
+   if(!inputTimer){inputTimer=setTimeout(()=>{inputTimer=null;flushInput()},12)}
  }
  async function pollFrames(){
    if(polling)return;polling=true;
@@ -83,7 +99,13 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
    if(e.key.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey){send({type:'text',text:e.key});e.preventDefault();return}
    if(!modifierKeys.has(e.key))e.preventDefault();send({type:'key',key:e.key,down:true,textInput:false});
  });
- document.addEventListener('keyup',e=>{if(!connected)return;if(!modifierKeys.has(e.key))e.preventDefault();send({type:'key',key:e.key,down:false,textInput:false})});
+ document.addEventListener('keyup',e=>{
+   if(!connected)return;
+   // Printable characters are injected as complete Unicode taps on keydown.
+   if(e.key.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey)return;
+   if(!modifierKeys.has(e.key))e.preventDefault();
+   send({type:'key',key:e.key,down:false,textInput:false});
+ });
  window.addEventListener('blur',()=>{for(const k of ['Shift','Control','Alt','Meta'])send({type:'key',key:k,down:false})});
  connect();
 })();
