@@ -120,16 +120,36 @@ def emit_key(dpy: display.Display, name: str, down: bool) -> None:
 
 
 def emit_unicode(dpy: display.Display, text: str) -> None:
-    """Inject Unicode using a stable X11 keycode for each character."""
+    """Inject text using native X keysyms for ASCII and stable Unicode keycodes otherwise."""
     global UNICODE_KEYCODE_POOL
+    shift_code = keycode_for(dpy, "Shift")
+    shifted_ascii = set('~!@#$%^&*()_+{}|:"<>?')
+
     for char in text:
+        # Use the real X keyboard mapping for ordinary Latin characters.
+        # Remapping keycodes for ASCII can leave Chrome with stale key state.
+        if char.isascii() and char.isprintable():
+            keysym = XK.string_to_keysym(char)
+            keycode = dpy.keysym_to_keycode(keysym) if keysym else 0
+            if keycode:
+                needs_shift = char.isupper() or char in shifted_ascii
+                if needs_shift and shift_code:
+                    xtest.fake_input(dpy, X.KeyPress, detail=shift_code)
+                xtest.fake_input(dpy, X.KeyPress, detail=keycode)
+                xtest.fake_input(dpy, X.KeyRelease, detail=keycode)
+                if needs_shift and shift_code:
+                    xtest.fake_input(dpy, X.KeyRelease, detail=shift_code)
+                continue
+
         codepoint = ord(char)
         keycode = UNICODE_KEYCODES.get(codepoint)
         if keycode is None:
-            if UNICODE_KEYCODE_POOL:
-                keycode = UNICODE_KEYCODE_POOL.pop()
-            else:
-                keycode = min(255, dpy.display.info.max_keycode)
+            if not UNICODE_KEYCODE_POOL:
+                raise RuntimeError(
+                    "No unused X11 keycodes are available for Unicode input; "
+                    "restart the desktop after running setup.sh."
+                )
+            keycode = UNICODE_KEYCODE_POOL.pop()
             dpy.change_keyboard_mapping(keycode, [[0x01000000 | codepoint]])
             dpy.sync()
             UNICODE_KEYCODES[codepoint] = keycode
