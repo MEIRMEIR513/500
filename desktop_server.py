@@ -18,6 +18,7 @@ from Xlib.ext import xtest
 WIDTH = int(os.environ.get("DESKTOP_WIDTH", "1280"))
 HEIGHT = int(os.environ.get("DESKTOP_HEIGHT", "800"))
 PORT = int(os.environ.get("DESKTOP_PORT", "6080"))
+AUTH_ENABLED = os.environ.get("DESKTOP_AUTH", "0").lower() in ("1", "true", "yes")
 TOKEN = os.environ.get("DESKTOP_TOKEN", "")
 HTML_PATH = Path(__file__).resolve().parent / "web" / "index.html"
 FRAME_INTERVAL = max(0.08, float(os.environ.get("FRAME_INTERVAL", "0.16")))
@@ -118,9 +119,10 @@ async def health(_: web.Request) -> web.Response:
 
 
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
-    supplied = request.query.get("token", "")
-    if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
-        raise web.HTTPForbidden(text="Invalid desktop access code.")
+    if AUTH_ENABLED:
+        supplied = request.query.get("token", "")
+        if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
+            raise web.HTTPForbidden(text="Invalid desktop access code.")
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=64 * 1024)
     await ws.prepare(request)
@@ -171,13 +173,11 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
 
 
 def main() -> None:
-    if not TOKEN:
-        raise SystemExit("DESKTOP_TOKEN is required. Start the service via ./start.sh")
     app = web.Application(client_max_size=64 * 1024)
     app.router.add_get("/", index)
     app.router.add_get("/health", health)
     app.router.add_get("/ws", websocket_handler)
-    print(f"Desktop server listening on 127.0.0.1:{PORT}", flush=True)
+    print(f"Desktop server listening on 0.0.0.0:{PORT} (Cloud Shell Web Preview)", flush=True)
     # Web Preview connects through the Cloud Shell container interface.
     # The port is not opened publicly; Azure Web Preview is the access gateway.
     bind_host = os.environ.get("DESKTOP_BIND", "0.0.0.0")
