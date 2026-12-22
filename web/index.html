@@ -35,30 +35,41 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  const W=1280,H=800,canvas=document.getElementById('desktop'),ctx=canvas.getContext('2d',{alpha:false});
  const tokenInput=document.getElementById('token'),login=document.getElementById('login'),status=document.getElementById('status'),error=document.getElementById('error');
  tokenInput.value='test';
- let ws=null,connected=false,lastMove=0;
+ let connected=false,lastMove=0,polling=false;
  function setCanvasSize(){
    const scale=Math.min(innerWidth/W,innerHeight/H);
    canvas.style.width=(W*scale)+'px';canvas.style.height=(H*scale)+'px';
  }
  addEventListener('resize',setCanvasSize);setCanvasSize();
  function point(e){const r=canvas.getBoundingClientRect();return{x:Math.max(0,Math.min(W-1,Math.round((e.clientX-r.left)*W/r.width))),y:Math.max(0,Math.min(H-1,Math.round((e.clientY-r.top)*H/r.height)))}}
- function send(v){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(v))}
+ async function send(v){
+   if(!connected)return;
+   try{await fetch(new URL('input',location.href),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v),cache:'no-store'})}
+   catch(e){status.textContent='Input connection error'}
+ }
+ async function pollFrames(){
+   if(polling)return;polling=true;
+   while(connected){
+     try{
+       const response=await fetch(new URL('frame?t='+Date.now(),location.href),{cache:'no-store'});
+       if(!response.ok)throw new Error('HTTP '+response.status);
+       const blob=await response.blob();
+       const bitmap=await createImageBitmap(blob);
+       ctx.drawImage(bitmap,0,0,W,H);bitmap.close();
+       status.textContent='Connected · 1280×800';
+     }catch(e){
+       status.textContent='Connection error: '+(e.message||'HTTP');
+       await new Promise(r=>setTimeout(r,1000));
+     }
+   }
+   polling=false;
+ }
  function connect(){
-   const token=tokenInput.value.trim();if(!token){error.textContent='יש להזין קוד גישה.';return;}
-   error.textContent='';status.textContent='Connecting…';
-   const url=new URL('ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';url.search=new URLSearchParams({token}).toString();
-   try{ws?.close()}catch{}
-   ws=new WebSocket(url.href);ws.binaryType='arraybuffer';
-   ws.onopen=()=>{connected=true;login.style.display='none';status.textContent='Connected · 1280×800';canvas.focus()};
-   ws.onmessage=async ev=>{
-     if(typeof ev.data==='string'){try{const m=JSON.parse(ev.data);status.textContent=m.message||m.type||'Connected'}catch{}return;}
-     try{const bitmap=await createImageBitmap(new Blob([ev.data],{type:'image/jpeg'}));ctx.drawImage(bitmap,0,0,W,H);bitmap.close()}catch(e){status.textContent='Frame decode error'}
-   };
-   ws.onerror=()=>{status.textContent='Connection error';error.textContent='החיבור נכשל. בדוק שהשרת עדיין פועל ונסה שוב.'};
-   ws.onclose=()=>{connected=false;status.textContent='Disconnected'};
+   connected=true;status.textContent='Connecting…';error.textContent='';
+   pollFrames();
  }
  document.getElementById('connect').onclick=connect;tokenInput.addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
- document.getElementById('reconnect').onclick=()=>{login.style.display='flex';connect()};
+ document.getElementById('reconnect').onclick=()=>{connected=false;setTimeout(connect,150)};
  document.getElementById('fullscreen').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()};
  canvas.addEventListener('pointerdown',e=>{canvas.focus();try{canvas.setPointerCapture(e.pointerId)}catch{}send({type:'down',...point(e),button:e.button});e.preventDefault()});
  canvas.addEventListener('pointerup',e=>{send({type:'up',...point(e),button:e.button});try{canvas.releasePointerCapture(e.pointerId)}catch{}e.preventDefault()});
