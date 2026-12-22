@@ -100,7 +100,7 @@ export DESKTOP_PORT="$PORT"
 export DESKTOP_WIDTH="$WIDTH"
 export DESKTOP_HEIGHT="$HEIGHT"
 
-echo "== Starting local desktop gateway on 127.0.0.1:$PORT =="
+echo "== Starting Cloud Shell desktop service on port $PORT for Azure Web Preview =="
 "$ENV_PREFIX/bin/python" "$ROOT_DIR/desktop_server.py" >"$LOG_DIR/server.log" 2>&1 &
 SERVER_PID=$!
 printf 'START_PID=%s\nXVFB_PID=%s\nCHROME_PID=%s\nSERVER_PID=%s\nDISPLAY=%s\nPORT=%s\n' \
