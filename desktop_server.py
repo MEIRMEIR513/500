@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small browser-based desktop streamer for Azure Cloud Shell (loopback only)."""
+"""Small browser-based desktop streamer for Azure Cloud Shell Web Preview."""
 from __future__ import annotations
 
 import asyncio
