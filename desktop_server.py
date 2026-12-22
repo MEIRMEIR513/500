@@ -7,6 +7,7 @@ import io
 import json
 import os
 import secrets
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,8 @@ LATEST_FRAME: bytes | None = None
 FRAME_SEQ = 0
 FRAME_CONDITION = asyncio.Condition()
 CAPTURE_TASK: asyncio.Task | None = None
+INPUT_DISPLAY: display.Display | None = None
+INPUT_LOCK = threading.Lock()
 
 
 async def capture_loop(app: web.Application) -> None:
@@ -72,14 +75,24 @@ async def capture_loop(app: web.Application) -> None:
 
 
 async def start_capture(app: web.Application) -> None:
-    global CAPTURE_TASK
+    global CAPTURE_TASK, INPUT_DISPLAY
+    INPUT_DISPLAY = display.Display(os.environ.get("DISPLAY"))
+    if not INPUT_DISPLAY.has_extension("XTEST"):
+        INPUT_DISPLAY.close()
+        INPUT_DISPLAY = None
+        raise RuntimeError("XTEST extension is unavailable")
     CAPTURE_TASK = asyncio.create_task(capture_loop(app))
 
 
 async def stop_capture(app: web.Application) -> None:
+    global INPUT_DISPLAY
     if CAPTURE_TASK:
         CAPTURE_TASK.cancel()
         await asyncio.gather(CAPTURE_TASK, return_exceptions=True)
+    if INPUT_DISPLAY is not None:
+        with INPUT_LOCK:
+            INPUT_DISPLAY.close()
+            INPUT_DISPLAY = None
 
 
 def keycode_for(dpy: display.Display, name: str) -> int:
@@ -94,7 +107,6 @@ def emit_key(dpy: display.Display, name: str, down: bool) -> None:
     code = keycode_for(dpy, name)
     if code:
         xtest.fake_input(dpy, X.KeyPress if down else X.KeyRelease, detail=code)
-        dpy.flush()
 
 
 def emit_unicode(dpy: display.Display, text: str) -> None:
@@ -105,7 +117,6 @@ def emit_unicode(dpy: display.Display, text: str) -> None:
         dpy.change_keyboard_mapping(unicode_keycode, [[keysym]])
         xtest.fake_input(dpy, X.KeyPress, detail=unicode_keycode)
         xtest.fake_input(dpy, X.KeyRelease, detail=unicode_keycode)
-        dpy.flush()
 
 
 def handle_input(dpy: display.Display, data: dict[str, Any]) -> None:
@@ -125,7 +136,6 @@ def handle_input(dpy: display.Display, data: dict[str, Any]) -> None:
             for _ in range(count):
                 xtest.fake_input(dpy, X.ButtonPress, detail=button)
                 xtest.fake_input(dpy, X.ButtonRelease, detail=button)
-        dpy.flush()
         return
 
     if event_type == "text":
@@ -181,23 +191,27 @@ async def frame_http(request: web.Request) -> web.Response:
         raise web.HTTPInternalServerError(text=f"Screen capture failed: {exc}")
 
 
+def process_input_batch(events: list[dict[str, Any]]) -> None:
+    """Send a whole batch through one persistent X11 connection and one flush."""
+    if INPUT_DISPLAY is None:
+        raise RuntimeError("X11 input connection is not ready")
+    with INPUT_LOCK:
+        for event in events:
+            handle_input(INPUT_DISPLAY, event)
+        INPUT_DISPLAY.flush()
+
+
 async def input_http(request: web.Request) -> web.Response:
-    """Accept one desktop input event over ordinary HTTP."""
+    """Accept a batch without reconnecting to X11 for every HTTP request."""
     try:
         payload = await request.json()
         if isinstance(payload, dict):
             events = [payload]
-        elif isinstance(payload, list) and len(payload) <= 80 and all(isinstance(item, dict) for item in payload):
+        elif isinstance(payload, list) and len(payload) <= 160 and all(isinstance(item, dict) for item in payload):
             events = payload
         else:
-            raise web.HTTPBadRequest(text="Expected an input object or a batch of up to 80 input objects.")
-        dpy = display.Display(os.environ.get("DISPLAY"))
-        try:
-            for event in events:
-                handle_input(dpy, event)
-            dpy.flush()
-        finally:
-            dpy.close()
+            raise web.HTTPBadRequest(text="Expected an input object or a batch of up to 160 input objects.")
+        await asyncio.to_thread(process_input_batch, events)
         return web.json_response({"status": "ok"})
     except web.HTTPException:
         raise
@@ -252,6 +266,12 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
                     payload = json.loads(message.data)
                     if isinstance(payload, dict):
                         handle_input(dpy, payload)
+                        dpy.flush()
+                    elif isinstance(payload, list):
+                        for event in payload[:160]:
+                            if isinstance(event, dict):
+                                handle_input(dpy, event)
+                        dpy.flush()
                 except (ValueError, TypeError, OSError):
                     continue
             elif message.type in (web.WSMsgType.ERROR, web.WSMsgType.CLOSE):
