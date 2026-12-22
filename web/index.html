@@ -11,7 +11,7 @@
 #toolbar:hover,#toolbar:focus-within{opacity:1}
 button{border:1px solid #526077;background:#1a2638;color:#fff;border-radius:8px;padding:8px 12px;font-size:13px;cursor:pointer}
 #status{position:fixed;bottom:10px;right:12px;z-index:5;padding:5px 9px;border-radius:6px;background:#111a;color:#d7e0ef;font:12px system-ui;pointer-events:none}
-#login{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0b1220;padding:20px}
+#login{display:none;position:fixed;inset:0;z-index:10;align-items:center;justify-content:center;background:#0b1220;padding:20px}
 #panel{width:min(420px,100%);border:1px solid #34435a;border-radius:14px;background:#172235;padding:24px;box-shadow:0 18px 60px #0008}
 h1{font-size:21px;margin:0 0 10px}p{line-height:1.6;color:#bdc9da;font-size:14px}
 input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:#fff;border-radius:8px;font-size:16px;direction:ltr;margin:8px 0 12px}
@@ -34,6 +34,7 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
 (()=>{
  const W=1280,H=800,canvas=document.getElementById('desktop'),ctx=canvas.getContext('2d',{alpha:false});
  const tokenInput=document.getElementById('token'),login=document.getElementById('login'),status=document.getElementById('status'),error=document.getElementById('error');
+ tokenInput.value='test';
  let ws=null,connected=false,lastMove=0;
  function setCanvasSize(){
    const scale=Math.min(innerWidth/W,innerHeight/H);
@@ -73,6 +74,7 @@ input{width:100%;padding:12px;border:1px solid #64748b;background:#0d1728;color:
  });
  document.addEventListener('keyup',e=>{if(!connected)return;if(!modifierKeys.has(e.key))e.preventDefault();send({type:'key',key:e.key,down:false,textInput:false})});
  window.addEventListener('blur',()=>{for(const k of ['Shift','Control','Alt','Meta'])send({type:'key',key:k,down:false})});
+ connect();
 })();
 </script>
 </body></html>
